@@ -3,6 +3,10 @@ use {
     rust_embed::Embed,
     std::{
         collections::HashSet,
+        io::{
+            self,
+            Write,
+        },
         path::Path,
     },
     termimad::crossterm::style::Stylize,
@@ -76,16 +80,20 @@ impl EmbeddedPlugin {
             None
         }
     }
-    pub fn print_list(_project_opt: Option<&Project>) {
+    pub fn write_list(
+        w: &mut impl Write,
+        _project_opt: Option<&Project>,
+    ) -> io::Result<()> {
         let plugins = Self::all();
         if plugins.is_empty() {
-            println!("No plugins found");
+            writeln!(w, "No plugins found")?;
         } else {
-            println!("Known plugins:");
+            writeln!(w, "Known plugins:")?;
             for plugin in plugins {
-                println!("- {}", plugin.name());
+                writeln!(w, "- {}", plugin.name())?;
             }
         }
+        Ok(())
     }
     /// Extract the plugin's directory from the embedded resources to the specified destination
     /// directory (which should be the `plugins/` directory of a ddoc project)

@@ -24,14 +24,14 @@ pub fn init_ddoc_project(dir: &Path) -> DdResult<()> {
     if dir.exists() {
         if CargoToml::in_dir(dir).is_some() {
             return Err(DdError::InitNotPossible(format!(
-                "Directory {} looks busy, you should probably init ddoc in a subdirectory",
+                "Directory `{}` looks busy, you should probably init ddoc in a subdirectory",
                 dir.display()
             )));
         }
     } else {
         fs::create_dir_all(dir).map_err(|e| {
             DdError::InitNotPossible(format!(
-                "Failed to create directory {}: {}",
+                "Failed to create directory `{}`: {}",
                 dir.display(),
                 e
             ))
@@ -60,7 +60,7 @@ pub fn init_ddoc_project(dir: &Path) -> DdResult<()> {
     let config = match init_hjson_in_dir(&dir, &init_values) {
         Err(DdError::InvalidConfig) => {
             return Err(DdError::InitNotPossible(
-                "ddoc.hjson already exists but is invalid. Please delete or fix it first"
+                "`ddoc.hjson` already exists but is invalid. Please delete or fix it first"
                     .to_string(),
             ));
         }

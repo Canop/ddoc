@@ -5,56 +5,40 @@ pub use args::*;
 use {
     crate::*,
     clap::Parser,
+    std::io::Write,
     termimad::crossterm::style::Stylize,
 };
 
 /// Run the ddoc command line application
 ///
 /// # Errors
-/// Return errors only on unexpected failures, not on invalid
-/// data (those are printed to stderr)
+/// Return an error when the site can't be built or served
+/// (use [`DdError::report`] to display it)
 pub fn run() -> DdResult<()> {
     init_cli_log!();
     let args: Args = Args::parse();
     info!("args: {:#?}", &args);
+    let mut out = std::io::stdout();
 
     if args.help {
-        args.print_help();
+        args.write_help(&mut out)?;
         return Ok(());
     }
 
     if args.version {
-        println!("ddoc {}", env!("CARGO_PKG_VERSION"));
+        writeln!(out, "ddoc {}", env!("CARGO_PKG_VERSION"))?;
         return Ok(());
     }
 
-    let Some(project_path) = args.project_path() else {
-        return Ok(()); // error already printed by args.project_path()
-    };
+    let project_path = args.project_path()?;
 
     if args.init {
-        return match init_ddoc_project(&project_path) {
-            Err(DdError::InitNotPossible(reason)) => {
-                eprintln!(
-                    "{}\n{}",
-                    "Cannot initialize ddoc project:".red().bold(),
-                    reason,
-                );
-                Ok(())
-            }
-            res => res,
-        };
+        return init_ddoc_project(&project_path);
     }
 
     if let Some(plugin_name) = args.init_plugin {
-        let Some(plugin) = EmbeddedPlugin::get(&plugin_name) else {
-            eprintln!(
-                "{} No plugin named {} found",
-                "Error:".red().bold(),
-                plugin_name.yellow(),
-            );
-            return Ok(());
-        };
+        let plugin = EmbeddedPlugin::get(&plugin_name)
+            .ok_or(DdError::PluginNotFound { name: plugin_name })?;
         plugin.init(&project_path)?;
         return Ok(());
     }
@@ -63,46 +47,25 @@ pub fn run() -> DdResult<()> {
     let project_opt = project_res.as_ref().ok();
 
     if args.list_plugins {
-        EmbeddedPlugin::print_list(project_opt);
+        EmbeddedPlugin::write_list(&mut out, project_opt)?;
         return Ok(());
     }
 
     let project = match project_res {
-        Err(DdError::ConfigNotFound) => {
-            // A frequent error is to run ddoc in a super director
-            // of a ddoc project, so we check for that
-            if let Some(subdir) = project_subdirectory(&project_path) {
-                let name = subdir
-                    .file_name()
-                    .map_or("that dir".to_string(), |s| s.to_string_lossy().to_string());
-                eprintln!(
-                    "{}\nBut {} looks like a ddoc project\nSo maybe do {} then run ddoc there?",
-                    "No ddoc.hjson found in current directory".red().bold(),
-                    subdir.to_string_lossy().yellow(),
-                    format!("cd {}", name).green(),
-                );
-            } else {
-                eprintln!(
-                    "{}\nYou can initialize ddoc with {}",
-                    "No ddoc.hjson found".red().bold(),
-                    "ddoc --init".green().bold(),
-                );
-            }
-            return Ok(());
-        }
+        // A frequent error is to run ddoc in a super directory
+        // of a ddoc project, so we check for that
+        Err(DdError::ConfigNotFound) => Err(DdError::NoConfig {
+            subproject: project_subdirectory(&project_path),
+        }),
         res => res,
     }?;
 
     // Before everything else, we check the site doesn't require a newer ddoc version
     if let Some(required_version) = &project.config.ddoc_version {
         if version::is_current_version_older_than(required_version) {
-            eprintln!(
-                "{} This site requires ddoc version {} or newer (current version is {})",
-                "Error: ".red().bold(),
-                required_version.clone().yellow(),
-                DDOC_VERSION.red(),
-            );
-            return Ok(());
+            return Err(DdError::DdocTooOld {
+                required: required_version.clone(),
+            });
         }
     }
 

@@ -1,13 +1,19 @@
 use {
+    crate::*,
     clap::{
         CommandFactory,
         Parser,
     },
-    std::path::{
-        Path,
-        PathBuf,
+    std::{
+        io::{
+            self,
+            Write,
+        },
+        path::{
+            Path,
+            PathBuf,
+        },
     },
-    termimad::crossterm::style::Stylize,
 };
 
 static INTRO: &str = "
@@ -60,53 +66,39 @@ pub struct Args {
 }
 
 impl Args {
-    pub fn print_help(&self) {
+    pub fn write_help(
+        &self,
+        w: &mut impl Write,
+    ) -> io::Result<()> {
         let printer = clap_help::Printer::new(Args::command())
             .with("introduction", INTRO)
             .with("options", clap_help::TEMPLATE_OPTIONS_MERGED_VALUE)
             .without("author");
-        printer.print_help();
+        printer.write_help(w)
     }
-    /// Return a verified existing path to a ddoc project,
-    /// or None if no path was specified and the --init flag is not set.
-    ///
-    /// Print errors if needed
-    pub fn project_path(&self) -> Option<PathBuf> {
+    /// Return a verified path to a ddoc project (which may not
+    /// exist yet if the --init flag is set)
+    pub fn project_path(&self) -> DdResult<PathBuf> {
         let project_path = self.path.as_deref().unwrap_or(Path::new("."));
         if !project_path.exists() {
             if self.init {
                 // If the path doesn't exist but the user wants to initialize
-                // a project there, we will create it later, so we don't print an error
-                return Some(project_path.to_owned());
+                // a project there, we will create it later
+                return Ok(project_path.to_owned());
             }
-            eprintln!(
-                "Path {} does not exist.",
-                project_path.to_string_lossy().red().bold(),
-            );
-            eprintln!(
-                "Use {} to initialize a new ddoc project at this location.",
-                "ddoc --init".green(),
-            );
-            return None;
+            return Err(DdError::PathNotFound {
+                path: project_path.to_owned(),
+            });
         }
         if !project_path.is_dir() {
-            eprintln!(
-                "Path {} is not a directory.",
-                project_path.to_string_lossy().red().bold(),
-            );
-            eprintln!("Please check that the path is correct.");
-            return None;
+            return Err(DdError::NotADirectory {
+                path: project_path.to_owned(),
+            });
         }
-        let Ok(project_path) = project_path.canonicalize() else {
-            eprintln!(
-                "Error accessing path {}.",
-                project_path.to_string_lossy().red().bold(),
-            );
-            eprintln!(
-                "Please check that the path is correct and that you have the necessary permissions.",
-            );
-            return None;
-        };
-        Some(project_path)
+        project_path
+            .canonicalize()
+            .map_err(|_| DdError::PathNotAccessible {
+                path: project_path.to_owned(),
+            })
     }
 }
