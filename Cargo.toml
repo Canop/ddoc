@@ -20,8 +20,9 @@ deser-hjson = "2.2.5"
 indexmap = {version = "2.7", features = ["serde"]}
 lazy-regex = "3.6"
 notify = "8.2.0"
+percent-encoding = "2.3"
 pulldown-cmark = "0.13.0"
-rouille = "3.6"
+tiny_http = "0.12"
 rust-embed = "8"
 rustc-hash = "2"
 serde = { version = "1.0", features = ["derive"] }
