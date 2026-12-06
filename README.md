@@ -1,9 +1,9 @@
-[![MIT][s2]][l2] [![Latest Version][s1]][l1] [![docs][s3]][l3] [![Chat on Miaou][s4]][l4]
+[![AGPL-3.0][s2]][l2] [![Latest Version][s1]][l1] [![docs][s3]][l3] [![Chat on Miaou][s4]][l4]
 
 [s1]: https://img.shields.io/crates/v/ddoc.svg
 [l1]: https://crates.io/crates/ddoc
 
-[s2]: https://img.shields.io/badge/license-MIT-blue.svg
+[s2]: https://img.shields.io/badge/license-AGPL--3.0-blue.svg
 [l2]: LICENSE
 
 [s3]: https://docs.rs/ddoc/badge.svg
@@ -26,7 +26,7 @@
 Create a directory, then move to it
 
 ```bash
-mkdir website & cd website
+mkdir website && cd website
 ```
 
 Initialize the site:

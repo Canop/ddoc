@@ -68,6 +68,11 @@ pub enum DdError {
     PathNotFound { path: PathBuf },
     #[error("**Error:** No plugin named `{name}` found")]
     PluginNotFound { name: String },
+    #[error(
+        "**Error:** Directory `{}` does not exist.\nPlease check that the project exists and is valid.",
+        .path.display()
+    )]
+    PluginsDirNotFound { path: PathBuf },
     #[error("Plugin not in site: `{name}`")]
     PluginMissing { name: String },
     #[error("Failed to read `{}`: {error}", .path.display())]

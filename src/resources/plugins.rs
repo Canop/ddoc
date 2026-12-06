@@ -122,12 +122,9 @@ impl EmbeddedPlugin {
     ) -> DdResult<bool> {
         let project_plugins_dir = project_path.join("plugins");
         if !project_plugins_dir.exists() {
-            eprintln!(
-                "Directory {} does not exist.",
-                project_plugins_dir.to_string_lossy().red().bold(),
-            );
-            eprintln!("Please check that the project exists and is valid.");
-            return Ok(false);
+            return Err(DdError::PluginsDirNotFound {
+                path: project_plugins_dir,
+            });
         }
         let dst_plugin_dir = project_plugins_dir.join(self.name());
         if dst_plugin_dir.exists() {

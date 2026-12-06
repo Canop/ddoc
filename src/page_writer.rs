@@ -15,6 +15,15 @@ use {
     termimad::crossterm::style::Stylize,
 };
 
+/// The markdown extensions ddoc supports, beyond CommonMark
+pub const MARKDOWN_OPTIONS: pcm::Options = pcm::Options::ENABLE_TABLES
+    .union(pcm::Options::ENABLE_FOOTNOTES)
+    .union(pcm::Options::ENABLE_STRIKETHROUGH)
+    .union(pcm::Options::ENABLE_TASKLISTS)
+    .union(pcm::Options::ENABLE_SMART_PUNCTUATION)
+    .union(pcm::Options::ENABLE_HEADING_ATTRIBUTES)
+    .union(pcm::Options::ENABLE_GFM);
+
 pub struct PageWriter<'p> {
     page: &'p Page,
     project: &'p Project,
@@ -34,7 +43,7 @@ impl<'p> PageWriter<'p> {
         let mut toc = String::new(); // stores the LIs of the nav.page-toc
         let mut main = String::new(); // stores the HTML of the <main> tag
 
-        let mut events = Parser::new_ext(md, pcm::Options::all()).collect::<Vec<_>>();
+        let mut events = Parser::new_ext(md, MARKDOWN_OPTIONS).collect::<Vec<_>>();
         for i in 0..events.len() {
             match &mut events[i] {
                 // Rewrite the image source
@@ -55,50 +64,58 @@ impl<'p> PageWriter<'p> {
             // Generate IDs for headings if missing and
             // generate the TOC's content
             if let Event::Start(Tag::Heading { level, id, .. }) = &events[i] {
-                if id.is_none() {
-                    // Generate an ID from the heading text
-                    let mut heading_text = String::new();
-                    // id_text keeps the spaces between text parts, so that IDs stay stable
-                    let mut id_text = String::new();
-                    let mut j = i + 1;
-                    while j < events.len() {
-                        match &events[j] {
-                            Event::Code(text) | Event::Text(text) => {
-                                if !id_text.is_empty() {
-                                    id_text.push(' ');
-                                }
-                                id_text.push_str(text);
-                                heading_text.push_str(text);
+                let level = *level;
+                let explicit_id = id.as_ref().map(|id| id.to_string());
+                let mut heading_text = String::new();
+                // id_text keeps the spaces between text parts, so that IDs stay stable
+                let mut id_text = String::new();
+                let mut j = i + 1;
+                while j < events.len() {
+                    match &events[j] {
+                        Event::Code(text) | Event::Text(text) => {
+                            if !id_text.is_empty() {
+                                id_text.push(' ');
                             }
-                            Event::End(TagEnd::Heading(_)) => {
-                                break;
-                            }
-                            _ => {}
+                            id_text.push_str(text);
+                            heading_text.push_str(text);
                         }
-                        j += 1;
+                        Event::End(TagEnd::Heading(_)) => {
+                            break;
+                        }
+                        _ => {}
                     }
-                    let mut new_id = id_text
-                        .to_lowercase()
-                        .chars()
-                        .filter(|c| c.is_alphanumeric() || *c == ' ')
-                        .map(|c| if c == ' ' { '-' } else { c })
-                        .collect::<String>();
-                    let count = id_counts.entry(new_id.clone()).or_insert(0);
-                    *count += 1;
-                    if *count > 1 {
-                        new_id = format!("{}-{}", new_id, count);
-                    }
-                    writeln!(
-                        toc,
-                        "<li class=\"toc-item {level}\"><a href=#{new_id}>{}</a></li>",
-                        escape_text(&heading_text),
-                    )?;
-                    if let Event::Start(Tag::Heading { id, .. }) = &mut events[i] {
-                        *id = Some(CowStr::from(new_id));
-                    } else {
-                        unreachable!();
-                    }
+                    j += 1;
                 }
+                let heading_id = match explicit_id {
+                    Some(explicit_id) => {
+                        *id_counts.entry(explicit_id.clone()).or_insert(0) += 1;
+                        explicit_id
+                    }
+                    None => {
+                        // Generate an ID from the heading text
+                        let mut new_id = id_text
+                            .to_lowercase()
+                            .chars()
+                            .filter(|c| c.is_alphanumeric() || *c == ' ')
+                            .map(|c| if c == ' ' { '-' } else { c })
+                            .collect::<String>();
+                        let count = id_counts.entry(new_id.clone()).or_insert(0);
+                        *count += 1;
+                        if *count > 1 {
+                            new_id = format!("{}-{}", new_id, count);
+                        }
+                        if let Event::Start(Tag::Heading { id, .. }) = &mut events[i] {
+                            *id = Some(CowStr::from(new_id.clone()));
+                        }
+                        new_id
+                    }
+                };
+                writeln!(
+                    toc,
+                    "<li class=\"toc-item {level}\"><a href=\"#{}\">{}</a></li>",
+                    escape_attr(&heading_id),
+                    escape_text(&heading_text),
+                )?;
             }
         }
 

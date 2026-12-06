@@ -10,6 +10,7 @@ license = "AGPL-3.0"
 categories = ["command-line-utilities"]
 readme = "README.md"
 rust-version = "1.88"
+exclude = ["website", "bacon.toml", "fmt.sh"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive", "cargo"] }
