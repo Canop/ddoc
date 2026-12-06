@@ -58,19 +58,16 @@ impl<'p> PageWriter<'p> {
                 if id.is_none() {
                     // Generate an ID from the heading text
                     let mut heading_text = String::new();
+                    // id_text keeps the spaces between text parts, so that IDs stay stable
+                    let mut id_text = String::new();
                     let mut j = i + 1;
                     while j < events.len() {
                         match &events[j] {
-                            Event::Code(code) => {
-                                if !heading_text.is_empty() {
-                                    heading_text.push(' ');
+                            Event::Code(text) | Event::Text(text) => {
+                                if !id_text.is_empty() {
+                                    id_text.push(' ');
                                 }
-                                heading_text.push_str(code);
-                            }
-                            Event::Text(text) => {
-                                if !heading_text.is_empty() {
-                                    heading_text.push(' ');
-                                }
+                                id_text.push_str(text);
                                 heading_text.push_str(text);
                             }
                             Event::End(TagEnd::Heading(_)) => {
@@ -80,7 +77,7 @@ impl<'p> PageWriter<'p> {
                         }
                         j += 1;
                     }
-                    let mut new_id = heading_text
+                    let mut new_id = id_text
                         .to_lowercase()
                         .chars()
                         .filter(|c| c.is_alphanumeric() || *c == ' ')
@@ -93,7 +90,8 @@ impl<'p> PageWriter<'p> {
                     }
                     writeln!(
                         toc,
-                        "<li class=\"toc-item {level}\"><a href=#{new_id}>{heading_text}</a></li>"
+                        "<li class=\"toc-item {level}\"><a href=#{new_id}>{}</a></li>",
+                        escape_text(&heading_text),
                     )?;
                     if let Event::Start(Tag::Heading { id, .. }) = &mut events[i] {
                         *id = Some(CowStr::from(new_id));
