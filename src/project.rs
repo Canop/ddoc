@@ -222,7 +222,15 @@ impl Project {
     /// remove the 'build' directory and its content
     pub fn clean_build_dir(&self) -> DdResult<()> {
         if self.build_path.exists() {
-            fs::remove_dir_all(&self.build_path)?;
+            fs::remove_dir_all(&self.build_path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::DirectoryNotEmpty {
+                    DdError::BuildDirBusy {
+                        path: self.build_path.clone(),
+                    }
+                } else {
+                    e.into()
+                }
+            })?;
         }
         Ok(())
     }

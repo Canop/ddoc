@@ -25,6 +25,11 @@ use {
 pub enum DdError {
     #[error("Absolute paths are not supported: `{}`", .path.display())]
     AbsolutePath { path: PathBuf },
+    #[error(
+        "**Error:** Can't empty the site directory `{}`: files were added during the removal.",
+        .path.display()
+    )]
+    BuildDirBusy { path: PathBuf },
     #[error("Config file not found")]
     ConfigNotFound,
     #[error(
