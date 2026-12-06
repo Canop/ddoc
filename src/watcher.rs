@@ -170,6 +170,6 @@ pub fn rebuild_on_change(
 }
 
 pub fn duration_since(start: std::time::Instant) -> String {
-    let millis = start.elapsed().as_secs_f32() / 1000.0;
+    let millis = start.elapsed().as_secs_f32() * 1000.0;
     format!("{:.3}ms", millis)
 }
