@@ -49,7 +49,7 @@ pub struct Args {
     #[arg(long)]
     pub list_plugins: bool,
 
-    /// Init the specified plugin in the project
+    /// Init or update the specified plugin in the project
     /// (will ask for confirmation if the plugin already exists in the project)
     #[arg(long)]
     pub init_plugin: Option<String>,
