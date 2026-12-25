@@ -51,6 +51,8 @@ mod init;
 mod module;
 mod page;
 mod page_path;
+#[cfg(test)]
+mod page_path_tests;
 mod page_writer;
 mod project;
 mod resources;

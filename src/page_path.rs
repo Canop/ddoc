@@ -163,7 +163,7 @@ impl PagePath {
 impl FromStr for PagePath {
     type Err = DdError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let Some((_, dir, stem)) = regex_captures!(r"^([\w-]+/)*([\w-]+)(?:\.md)?$", s,) else {
+        let Some((_, dir, stem)) = regex_captures!(r"^((?:[\w-]+/)*)([\w-]+)(?:\.md)?$", s,) else {
             return Err(DdError::InvalidPagePath { path: s.to_owned() });
         };
         let dir = dir

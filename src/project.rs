@@ -14,6 +14,10 @@ use {
     termimad::crossterm::style::Stylize,
 };
 
+#[cfg(test)]
+#[path = "project_tests.rs"]
+mod tests;
+
 /// A ddoc project, with its configuration, pages, and
 /// location which allows building it.
 pub struct Project {
@@ -459,7 +463,7 @@ impl Project {
         }
         // rewrite relative internal links to .md files
         if let Some((_, path, file, _ext, hash)) =
-            regex_captures!(r"^(\.\./|[\w\-/]+/)*([\w\-/]+?)(\.md)?/?(#.*)?$", &src,)
+            regex_captures!(r"^((?:\.\./|[\w\-/]+/)*)([\w\-/]+?)(\.md)?/?(#.*)?$", &src,)
         {
             let dst_page_path = page_path.follow_relative_link(path, file);
             if !self.pages.contains_key(&dst_page_path) {
