@@ -41,6 +41,7 @@
 //! Then have a look at the [documentation](https://dystroy.org/ddoc/setup/) to improve your site.
 //!
 
+mod built_page;
 mod cli;
 mod compat;
 mod config;
@@ -63,6 +64,7 @@ mod version;
 mod watcher;
 
 pub use {
+    built_page::*,
     cli::*,
     compat::*,
     config::*,

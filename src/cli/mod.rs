@@ -51,7 +51,7 @@ pub fn run() -> DdResult<()> {
         return Ok(());
     }
 
-    let project = match project_res {
+    let mut project = match project_res {
         // A frequent error is to run ddoc in a super directory
         // of a ddoc project, so we check for that
         Err(DdError::ConfigNotFound) => Err(DdError::NoConfig {

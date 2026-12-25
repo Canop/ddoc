@@ -5,6 +5,8 @@ Each page is backed by a markdown file in the main `/src` directory.
 
 You may organize your files in subdirectories but you don't have to, the tree of files doesn't have to match the menu tree.
 
+A page is served at the path of its file: `guide/setup.md` is at `/guide/setup/`, and `guide/index.md` is at `/guide/`.
+
 Each file, to be served, must be referenced in the `pages` section of the `ddoc.hjson` config file.
 
 Standard features of CommonMark are available, including links, images, tables, etc.
@@ -53,6 +55,28 @@ An absolute link is like `/path/to/other_page#some_section`.
 
 The leading `/` in absolute links refers to the root of your documentation site and the URL
 will be rewritten to be relative to the current page depending on its depth.
+
+## Broken links
+
+When building, ddoc prints a warning for each internal link whose page or anchor doesn't exist, with the file and line of the link.
+
+This is especially useful after you renamed a title, as the anchor of a title is derived from its text, with the same rules as GitHub:
+
+- the text is in lowercase
+- punctuation is removed, except `-` and `_`
+- each space is replaced with a `-`
+- accented letters are kept
+- when several titles of a page have the same text, `-1`, `-2`, etc. are added from the second one
+
+For example, the anchor of `## Ctrl-arrows & alt-arrows` is `#ctrl-arrows--alt-arrows`.
+
+To keep an anchor stable, you may set it explicitly:
+
+```markdown
+## Some title {#my-anchor}
+```
+
+Links written as HTML tags in your markdown aren't checked, and anchors created by scripts aren't known to ddoc.
 
 ## Expansions
 

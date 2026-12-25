@@ -109,20 +109,23 @@ impl Project {
 
         // store it
         self.config = config;
+        self.report_url_conflicts();
         Ok(())
     }
 
     /// Fills the 'site' directory with the generated HTML files and static files
     ///
     /// Don't do any prealable cleaning, call `clean_build_dir` first if needed.
-    pub fn build(&self) -> DdResult<()> {
+    pub fn build(&mut self) -> DdResult<()> {
         for module in &self.modules {
             module.copy_all_statics_into(&self.build_path)?;
         }
         before_0_16::write_special_js_files_if_needed(&self.config, self)?;
-        for page_path in self.pages.keys() {
+        let page_paths: Vec<PagePath> = self.pages.keys().cloned().collect();
+        for page_path in &page_paths {
             self.build_page(page_path)?;
         }
+        self.report_broken_links(None);
         Ok(())
     }
     pub fn add_js_to_build(
@@ -169,16 +172,15 @@ impl Project {
                 if let Ok(rel_path) = touched_path.strip_prefix(&self.src_path) {
                     let ext = rel_path.extension().and_then(|s| s.to_str());
                     if ext == Some("md") {
-                        for (page_path, page) in &self.pages {
-                            if page.md_file_path == touched_path {
-                                info!("Modified page {:?}", page_path);
-                                let url = page_path.to_absolute_url(base_url);
-                                eprintln!("Modified {}", url.yellow());
-                                self.build_page(page_path)?;
-                                return Ok(true);
-                            }
-                        }
-                        return Ok(false); // might be a readme, etc.
+                        let Some(page_path) = self.page_path_of(&touched_path).cloned() else {
+                            return Ok(false); // might be a readme, etc.
+                        };
+                        info!("Modified page {:?}", page_path);
+                        let url = page_path.to_absolute_url(base_url);
+                        eprintln!("Modified {}", url.yellow());
+                        self.build_page(&page_path)?;
+                        self.report_broken_links(Some(&page_path));
+                        return Ok(true);
                     }
                     if let Ok(rel_img) = rel_path.strip_prefix("img/") {
                         info!("Deployed image {rel_img:?}");
@@ -239,7 +241,7 @@ impl Project {
         Ok(())
     }
     pub fn load_and_build(path: &Path) -> DdResult<()> {
-        let project = Self::load(path)?;
+        let mut project = Self::load(path)?;
         project.build()?;
         Ok(())
     }
@@ -283,8 +285,11 @@ impl Project {
         copy_normal_recursive(&static_src, &static_dst)?;
         Ok(())
     }
+    /// Write the HTML file of a page, and update its `built` description.
+    ///
+    /// When the markdown file can't be read, the last successful build is kept.
     pub fn build_page(
-        &self,
+        &mut self,
         page_path: &PagePath,
     ) -> DdResult<()> {
         let page = self
@@ -292,7 +297,9 @@ impl Project {
             .get(page_path)
             .ok_or_else(|| DdError::internal(format!("Page not found: {:?}", page_path)))?;
         let mut html = String::new();
-        page.write_html(&mut html, self)?;
+        let Some(built) = page.write_html(&mut html, self)? else {
+            return Ok(());
+        };
         let html_path = page_path.html_path_buf(&self.build_path);
         if let Some(parent) = html_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -302,7 +309,185 @@ impl Project {
         }
         let mut file = fs::File::create(&html_path)?;
         file.write_all(html.as_bytes())?;
+        if let Some(page) = self.pages.get_mut(page_path) {
+            page.built = Some(built);
+        }
         Ok(())
+    }
+    /// Lists the internal links leading to a missing page or anchor,
+    /// according to the last build of every page.
+    ///
+    /// With a `changed` page, only the links from or to this page are listed.
+    ///
+    /// A broken link of the configuration is listed once, for the first page
+    /// in which it's broken.
+    pub fn broken_links(
+        &self,
+        changed: Option<&PagePath>,
+    ) -> Vec<BrokenLink> {
+        let leads_to_changed = |target: &LinkTarget| {
+            changed.is_none_or(|changed| {
+                self.page_at_url_of(&target.page_path)
+                    .is_some_and(|page| page.page_path == *changed)
+            })
+        };
+        let mut body_anchors = Anchors::default();
+        let mut body_hrefs: Vec<String> = Vec::new();
+        self.config
+            .body
+            .visit(&mut |element| match &element.content {
+                ElementContent::DomLeaf {
+                    raw_html,
+                    attributes,
+                    ..
+                } => {
+                    if let Some(id) = attributes.get("id").and_then(|id| id.as_str()) {
+                        body_anchors.insert(id);
+                    }
+                    if let Some(raw_html) = raw_html {
+                        body_anchors.insert_from_html(raw_html);
+                    }
+                }
+                ElementContent::Link(link) => {
+                    if let Some(href) = &link.href
+                        && !body_hrefs.contains(href)
+                    {
+                        body_hrefs.push(href.clone());
+                    }
+                }
+                ElementContent::Menu(menu) => {
+                    if menu.hamburger_checkbox {
+                        body_anchors.insert(NAV_TOGGLE_ID);
+                    }
+                }
+                ElementContent::DomTree { .. }
+                | ElementContent::Toc(_)
+                | ElementContent::Main
+                | ElementContent::PageTitle => {}
+            });
+        let mut page_paths = Vec::new();
+        self.config.site_map.add_page_paths(&mut page_paths);
+
+        let mut broken_links = Vec::new();
+        for href in body_hrefs {
+            let broken = page_paths.iter().find_map(|&page_path| {
+                let link = page_path.resolve_link(&href)?;
+                if !leads_to_changed(&link.target) {
+                    return None;
+                }
+                let cause = self.check_link_target(&link.target, &body_anchors)?;
+                Some((page_path, cause))
+            });
+            if let Some((page_path, cause)) = broken {
+                broken_links.push(BrokenLink {
+                    href,
+                    origin: LinkOrigin::Config {
+                        page_path: page_path.clone(),
+                    },
+                    cause,
+                });
+            }
+        }
+        for page in page_paths.iter().filter_map(|&p| self.pages.get(p)) {
+            let Some(built) = &page.built else {
+                continue;
+            };
+            let file = page
+                .md_file_path
+                .strip_prefix(&self.root)
+                .unwrap_or(&page.md_file_path);
+            for link in &built.links {
+                if changed != Some(&page.page_path) && !leads_to_changed(&link.target) {
+                    continue;
+                }
+                if let Some(cause) = self.check_link_target(&link.target, &body_anchors) {
+                    broken_links.push(BrokenLink {
+                        href: link.href.clone(),
+                        origin: LinkOrigin::Markdown {
+                            file: file.to_owned(),
+                            line: link.line,
+                        },
+                        cause,
+                    });
+                }
+            }
+        }
+        broken_links
+    }
+    /// Returns the page served at the URL of the given path, which may
+    /// be written `a` for the page `a/index`, or the opposite
+    fn page_at_url_of(
+        &self,
+        page_path: &PagePath,
+    ) -> Option<&Page> {
+        self.pages
+            .get(page_path)
+            .or_else(|| self.pages.get(&page_path.url_twin()?))
+    }
+    /// Lists the `a/index` pages having the same URL as an `a` page
+    fn url_conflicts(&self) -> Vec<&PagePath> {
+        let mut page_paths = Vec::new();
+        self.config.site_map.add_page_paths(&mut page_paths);
+        page_paths.retain(|page_path| {
+            page_path.stem == "index"
+                && page_path
+                    .url_twin()
+                    .is_some_and(|twin| self.pages.contains_key(&twin))
+        });
+        page_paths
+    }
+    fn report_url_conflicts(&self) {
+        for page_path in self.url_conflicts() {
+            let dir = page_path.dir.join("/");
+            eprintln!(
+                "{}: {} and {} have the same URL, only one of them will be served",
+                "error".red().bold(),
+                format!("{dir}.md").yellow(),
+                format!("{dir}/index.md").yellow(),
+            );
+        }
+    }
+    /// Returns the reason why the target can't be reached, if any
+    fn check_link_target(
+        &self,
+        target: &LinkTarget,
+        body_anchors: &Anchors,
+    ) -> Option<BrokenLinkCause> {
+        let Some(page) = self.page_at_url_of(&target.page_path) else {
+            let is_static_file = target
+                .page_path
+                .to_path_buf(&self.build_path, None)
+                .is_file();
+            return (!is_static_file).then_some(BrokenLinkCause::MissingPage);
+        };
+        let anchor = target.anchor.as_ref()?;
+        let built = page.built.as_ref()?;
+        // browsers accept #top in all pages
+        let found = anchor.eq_ignore_ascii_case("top")
+            || built.anchors.contains(anchor)
+            || body_anchors.contains(anchor);
+        (!found).then_some(BrokenLinkCause::MissingAnchor)
+    }
+    fn report_broken_links(
+        &self,
+        changed: Option<&PagePath>,
+    ) {
+        for link in self.broken_links(changed) {
+            let origin = match &link.origin {
+                LinkOrigin::Markdown { file, line } => format!("{}:{line}", file.display()),
+                LinkOrigin::Config { page_path } => format!("body config, in page {page_path},"),
+            };
+            let cause = match link.cause {
+                BrokenLinkCause::MissingPage => "page not found",
+                BrokenLinkCause::MissingAnchor => "anchor not found",
+            };
+            eprintln!(
+                "{}: {} contains a broken link: {} ({cause})",
+                "warning".yellow().bold(),
+                origin.yellow(),
+                link.href.red(),
+            );
+        }
     }
     pub fn check_img_path(
         &self,
@@ -436,49 +621,7 @@ impl Project {
         // which may be in the form /path/to/page or /path/to/page.md
         // (this my require refactor to always return a string)
 
-        // rewrite absolute internal links, making them relative to the current page
-        if let Some((_, path, file, _ext, hash)) =
-            regex_captures!(r"^/([\w\-/]+/)*([\w\-/]*?)(?:index)?(\.md)?/?(#.*)?$", &src,)
-        {
-            let depth = page_path.depth();
-            let mut url = String::new();
-            for _ in 0..depth {
-                url.push_str("../");
-            }
-            url.push_str(path);
-            url.push_str(file);
-            url.push_str(hash);
-            let dst_page_path = PagePath::from_path_file(path, file);
-            if !self.pages.contains_key(&dst_page_path) {
-                eprintln!("path: {}, file: {}", path, file);
-                eprintln!("dst_page_path: {:?}", dst_page_path);
-                eprintln!(
-                    "{}: {} contains a broken link: {}",
-                    "error".red(),
-                    page_path.to_string().yellow(),
-                    src.to_string().red(),
-                );
-            }
-            return Some(url);
-        }
-        // rewrite relative internal links to .md files
-        if let Some((_, path, file, _ext, hash)) =
-            regex_captures!(r"^((?:\.\./|[\w\-/]+/)*)([\w\-/]+?)(\.md)?/?(#.*)?$", &src,)
-        {
-            let dst_page_path = page_path.follow_relative_link(path, file);
-            if !self.pages.contains_key(&dst_page_path) {
-                eprintln!(
-                    "{}: {} contains a broken relative link: {}",
-                    "error".red().bold(),
-                    page_path.to_string().yellow(),
-                    src.to_string().red(),
-                );
-            }
-            let file = if file == "index" { "" } else { file };
-            let url = format!("{}{}{}", path, file, hash,);
-            return Some(url);
-        }
-        None
+        page_path.resolve_link(src).map(|link| link.url)
     }
     /// Return a modified link URL if it needs to be rewritten.
     ///

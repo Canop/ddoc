@@ -70,12 +70,73 @@ impl PagePath {
             stem: stem.to_owned(),
         }
     }
+    /// Resolves a link found in this page.
+    ///
+    /// Returns `None` when the link isn't internal or needs an expansion.
+    pub fn resolve_link(
+        &self,
+        src: &str,
+    ) -> Option<ResolvedLink> {
+        if src.starts_with("--") {
+            return None;
+        }
+        // links to an anchor of the same page
+        if src.starts_with('#') {
+            return Some(ResolvedLink {
+                url: src.to_owned(),
+                target: LinkTarget::new(self.clone(), src),
+            });
+        }
+        // absolute links, made relative to the current page
+        if let Some((_, path, file, _ext, hash)) =
+            regex_captures!(r"^/([\w\-/]+/)*([\w\-/]*?)(\.md)?/?(#.*)?$", src)
+        {
+            let file = if file == "index" { "" } else { file };
+            let root = "../".repeat(self.depth());
+            return Some(ResolvedLink {
+                url: format!("{root}{path}{file}{hash}"),
+                target: LinkTarget::new(Self::from_path_file(path, file), hash),
+            });
+        }
+        // links to a parent, without file name
+        if let Some((_, path, hash)) = regex_captures!(r"^((?:\.\./)*\.\./?)(#.*)?$", src) {
+            let dir = self.follow_relative_link(path, "").dir;
+            return Some(ResolvedLink {
+                url: src.to_owned(),
+                target: LinkTarget::new(Self::from_path_file(&dir.join("/"), ""), hash),
+            });
+        }
+        // relative links
+        if let Some((_, path, file, _ext, hash)) =
+            regex_captures!(r"^((?:\.\./|[\w\-/]+/)*)([\w\-/]+?)(\.md)?/?(#.*)?$", src)
+        {
+            let page_path = self.follow_relative_link(path, file);
+            let file = if file == "index" { "" } else { file };
+            return Some(ResolvedLink {
+                url: format!("{path}{file}{hash}"),
+                target: LinkTarget::new(page_path, hash),
+            });
+        }
+        None
+    }
     pub fn depth(&self) -> usize {
-        if self.is_root_index() {
-            0
+        if self.stem == "index" {
+            self.dir.len()
         } else {
             1 + self.dir.len()
         }
+    }
+    /// Returns the other path having the same URL: `a` for `a/index`,
+    /// and `a/index` for `a`. The root index has none.
+    pub fn url_twin(&self) -> Option<Self> {
+        let mut dir = self.dir.clone();
+        let stem = if self.stem == "index" {
+            dir.pop()?
+        } else {
+            dir.push(self.stem.clone());
+            "index".to_owned()
+        };
+        Some(Self { dir, stem })
     }
     pub fn to_path_buf(
         &self,
@@ -109,10 +170,10 @@ impl PagePath {
         parent: &Path,
     ) -> PathBuf {
         let mut path = parent.to_owned();
-        if !self.is_root_index() {
-            for d in &self.dir {
-                path.push(d);
-            }
+        for d in &self.dir {
+            path.push(d);
+        }
+        if self.stem != "index" {
             path.push(&self.stem);
         }
         path.push("index.html");
@@ -148,11 +209,11 @@ impl PagePath {
         for _ in 0..self.depth() {
             path.push_str("../");
         }
-        if !other.is_root_index() {
-            for d in &other.dir {
-                path.push_str(d);
-                path.push('/');
-            }
+        for d in &other.dir {
+            path.push_str(d);
+            path.push('/');
+        }
+        if other.stem != "index" {
             path.push_str(&other.stem);
             path.push('/');
         }

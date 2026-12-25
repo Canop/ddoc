@@ -8,6 +8,9 @@ use {
     std::fmt::Write,
 };
 
+/// The id of the checkbox opening the menu on small screens
+pub const NAV_TOGGLE_ID: &str = "nav-toggle";
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum ListItem {
@@ -121,10 +124,11 @@ impl PageList {
         }
         html.push_str("\">\n");
         if menu_insert.hamburger_checkbox {
-            html.push_str(
-                "<input type=checkbox id=nav-toggle class=nav-toggle>\n\
-                 <label for=nav-toggle class=nav-toggle-label>☰</label>\n",
-            );
+            write!(
+                html,
+                "<input type=checkbox id={NAV_TOGGLE_ID} class=nav-toggle>\n\
+                 <label for={NAV_TOGGLE_ID} class=nav-toggle-label>☰</label>\n",
+            )?;
         }
         self.push_nav_item_html(html, hosting_page_path);
         html.push_str("</nav>\n");

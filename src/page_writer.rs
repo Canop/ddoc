@@ -1,6 +1,9 @@
 use {
     crate::*,
-    lazy_regex::regex_remove,
+    lazy_regex::{
+        regex_remove,
+        regex_replace_all,
+    },
     pulldown_cmark::{
         self as pcm,
         CowStr,
@@ -10,10 +13,15 @@ use {
         TagEnd,
         html::push_html,
     },
-    rustc_hash::FxHashMap,
+    rustc_hash::FxHashSet,
     std::fmt::Write,
     termimad::crossterm::style::Stylize,
+    unicode_normalization::UnicodeNormalization,
 };
+
+#[cfg(test)]
+#[path = "page_writer_tests.rs"]
+mod tests;
 
 /// The markdown extensions ddoc supports, beyond CommonMark
 pub const MARKDOWN_OPTIONS: pcm::Options = pcm::Options::ENABLE_TABLES
@@ -24,6 +32,24 @@ pub const MARKDOWN_OPTIONS: pcm::Options = pcm::Options::ENABLE_TABLES
     .union(pcm::Options::ENABLE_HEADING_ATTRIBUTES)
     .union(pcm::Options::ENABLE_GFM);
 
+/// Returns the number, starting at 1, of the line containing the byte at `offset`
+fn line_number(
+    text: &str,
+    offset: usize,
+) -> usize {
+    let newlines = text.bytes().take(offset).filter(|b| *b == b'\n').count();
+    newlines + 1
+}
+
+/// Returns the id GitHub would give to a heading, without the suffix
+/// distinguishing headings with the same text.
+///
+/// The text is normalized (NFC) so that a link typed on a keyboard matches.
+fn heading_slug(text: &str) -> String {
+    let text = text.nfc().collect::<String>().to_lowercase();
+    regex_replace_all!(r"[^\w\- ]", &text, "").replace(' ', "-")
+}
+
 pub struct PageWriter<'p> {
     page: &'p Page,
     project: &'p Project,
@@ -31,6 +57,7 @@ pub struct PageWriter<'p> {
     toc: String,
     /// What goes inside the `<main>` tag
     main: String,
+    pub built: BuiltPage,
 }
 
 impl<'p> PageWriter<'p> {
@@ -39,11 +66,14 @@ impl<'p> PageWriter<'p> {
         project: &'p Project,
         md: &str,
     ) -> DdResult<Self> {
-        let mut id_counts = FxHashMap::default();
+        let mut heading_ids: FxHashSet<String> = FxHashSet::default();
         let mut toc = String::new(); // stores the LIs of the nav.page-toc
         let mut main = String::new(); // stores the HTML of the <main> tag
+        let mut built = BuiltPage::default();
 
-        let mut events = Parser::new_ext(md, MARKDOWN_OPTIONS).collect::<Vec<_>>();
+        let (mut events, ranges): (Vec<_>, Vec<_>) = Parser::new_ext(md, MARKDOWN_OPTIONS)
+            .into_offset_iter()
+            .unzip();
         for i in 0..events.len() {
             match &mut events[i] {
                 // Rewrite the image source
@@ -53,9 +83,26 @@ impl<'p> PageWriter<'p> {
 
                 // rewrite internal links
                 Event::Start(Tag::Link { dest_url, .. }) => {
-                    if let Some(new_url) = project.rewrite_link_url(dest_url, &page.page_path) {
+                    if let Some(link) = page.page_path.resolve_link(dest_url) {
+                        built.links.push(PageLink {
+                            href: dest_url.to_string(),
+                            line: line_number(md, ranges[i].start),
+                            target: link.target,
+                        });
+                        *dest_url = CowStr::from(link.url);
+                    } else if let Some(new_url) =
+                        project.rewrite_link_url(dest_url, &page.page_path)
+                    {
                         *dest_url = CowStr::from(new_url);
                     }
+                }
+
+                Event::Html(html) | Event::InlineHtml(html) => {
+                    built.anchors.insert_from_html(html);
+                }
+
+                Event::Start(Tag::FootnoteDefinition(name)) => {
+                    built.anchors.insert(name.to_string());
                 }
 
                 _ => {}
@@ -67,18 +114,13 @@ impl<'p> PageWriter<'p> {
                 let level = *level;
                 let explicit_id = id.as_ref().map(|id| id.to_string());
                 let mut heading_text = String::new();
-                // id_text keeps the spaces between text parts, so that IDs stay stable
-                let mut id_text = String::new();
                 let mut j = i + 1;
                 while j < events.len() {
                     match &events[j] {
                         Event::Code(text) | Event::Text(text) => {
-                            if !id_text.is_empty() {
-                                id_text.push(' ');
-                            }
-                            id_text.push_str(text);
                             heading_text.push_str(text);
                         }
+                        Event::SoftBreak | Event::HardBreak => heading_text.push(' '),
                         Event::End(TagEnd::Heading(_)) => {
                             break;
                         }
@@ -87,22 +129,15 @@ impl<'p> PageWriter<'p> {
                     j += 1;
                 }
                 let heading_id = match explicit_id {
-                    Some(explicit_id) => {
-                        *id_counts.entry(explicit_id.clone()).or_insert(0) += 1;
-                        explicit_id
-                    }
+                    Some(explicit_id) => explicit_id,
                     None => {
                         // Generate an ID from the heading text
-                        let mut new_id = id_text
-                            .to_lowercase()
-                            .chars()
-                            .filter(|c| c.is_alphanumeric() || *c == ' ')
-                            .map(|c| if c == ' ' { '-' } else { c })
-                            .collect::<String>();
-                        let count = id_counts.entry(new_id.clone()).or_insert(0);
-                        *count += 1;
-                        if *count > 1 {
-                            new_id = format!("{}-{}", new_id, count);
+                        let slug = heading_slug(&heading_text);
+                        let mut new_id = slug.clone();
+                        let mut suffix = 0;
+                        while heading_ids.contains(&new_id) {
+                            suffix += 1;
+                            new_id = format!("{slug}-{suffix}");
                         }
                         if let Event::Start(Tag::Heading { id, .. }) = &mut events[i] {
                             *id = Some(CowStr::from(new_id.clone()));
@@ -110,6 +145,8 @@ impl<'p> PageWriter<'p> {
                         new_id
                     }
                 };
+                heading_ids.insert(heading_id.clone());
+                built.anchors.insert(heading_id.as_str());
                 writeln!(
                     toc,
                     "<li class=\"toc-item {level}\"><a href=\"#{}\">{}</a></li>",
@@ -125,6 +162,7 @@ impl<'p> PageWriter<'p> {
             project,
             toc,
             main,
+            built,
         })
     }
 
